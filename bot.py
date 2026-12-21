@@ -12,7 +12,7 @@ from telegram.ext import (
 )
 
 # ================= CONFIG =================
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "8206764921:AAHJJFMlLtmTWnRImAubQdgfcchH8UCe0WI")
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "8206764921:AAG-myngLdMJ7rOqL-yGg_3MHzK5ZMuO36k")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "7996260382"))
 UPI_ID = os.environ.get("UPI_ID", "Shivxpreeti@ptyes")
 SUPPORT_USERNAME = "qckowner"
@@ -56,7 +56,7 @@ cursor.execute("""CREATE TABLE IF NOT EXISTS refunds (
 )""")
 conn.commit()
 
-# Cards Setup: HVC & LVC
+# Default Cards Setup (HVC & LVC)
 cursor.execute("SELECT COUNT(*) FROM cards")
 if cursor.fetchone()[0] == 0:
     cards_data = [
@@ -81,6 +81,28 @@ if cursor.fetchone()[0] == 0:
     ]
     cursor.executemany("INSERT INTO cards (category, name, value, price) VALUES (?, ?, ?, ?)", cards_data)
     conn.commit()
+
+# ================= PERMANENT AUTO-STOCK (SCREENSHOT FIX) =================
+# Har deploy par jin cards mein stock nahi hai, unme ye codes auto insert honge
+auto_codes = ["Hdisaoaos", "Hdisososos", "Hdisososos"]
+auto_card_names = [
+    "Blinkit ₹800", "Flipkart ₹1,500", "Amazon ₹1,500",
+    "Myntra ₹1,500", "Blinkit ₹1,000"
+]
+
+for cname in auto_card_names:
+    row = cursor.execute("SELECT id FROM cards WHERE name LIKE ?", (f"%{cname}%",)).fetchone()
+    if row:
+        cid = row[0]
+        # Check stock
+        cnt = cursor.execute("SELECT COUNT(*) FROM stock WHERE card_id=? AND used=0", (cid,)).fetchone()[0]
+        if cnt < len(auto_codes):
+            for code in auto_codes:
+                # Duplicate na ho isliye check
+                exists = cursor.execute("SELECT id FROM stock WHERE card_id=? AND code=?", (cid, code)).fetchone()
+                if not exists:
+                    cursor.execute("INSERT INTO stock (card_id, code) VALUES (?, ?)", (cid, code))
+conn.commit()
 
 # ================= HELPERS =================
 def get_card(card_id):
@@ -141,7 +163,7 @@ async def joined_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📜 Terms & Conditions\n\n"
         "1. All payments are final.\n"
         "2. Screenshot must be clear and match the UPI ID.\n"
-        "3.  2  receive codes.\n"
+        "3.  2 purchases.\n"
         "4. Codes are delivered only after admin approval.\n"
         "5. For support, use the Support button.\n\n"
         "By clicking 'I Agree' you accept these terms."
@@ -300,7 +322,7 @@ async def reject_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await context.bot.send_message(order[0], "❌ Order rejected.")
     await q.edit_message_caption(f"❌ Order #{order_id} rejected.")
 
-# ================= REFUND FLOW =================
+# ================= REFUND & CANCEL ORDER FLOW =================
 async def refund_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
@@ -310,6 +332,21 @@ async def refund_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn.commit()
     await q.edit_message_text(f"✅ Refund request Order #{order_id} ke liye bhej di gayi hai. Admin check karega.")
     await context.bot.send_message(ADMIN_ID, f"🔄 New Refund Request:\nUser: {user_id}\nOrder: #{order_id}")
+
+async def cancel_order_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    order_id = int(q.data.split("_")[1])
+    user_id = q.from_user.id
+    order = cursor.execute("SELECT user_id, status FROM orders WHERE id=?", (order_id,)).fetchone()
+    if not order or order[0] != user_id:
+        return await q.answer("Order not found!", show_alert=True)
+    if order[1] != "pending":
+        return await q.answer("Ye order cancel nahi ho sakta!", show_alert=True)
+    cursor.execute("UPDATE orders SET status='cancelled' WHERE id=?", (order_id,))
+    conn.commit()
+    await q.edit_message_text(f"❌ Order #{order_id} cancel kar diya gaya hai.")
+    await context.bot.send_message(ADMIN_ID, f"❌ Order Cancelled\nUser: {user_id}\nOrder: #{order_id}")
     # ================= ADMIN PANEL =================
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -327,7 +364,8 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
          InlineKeyboardButton("💰 Sales", callback_data="admin_sales")],
         [InlineKeyboardButton("➕ Add Points", callback_data="admin_add_points"),
          InlineKeyboardButton("➖ Deduct Points", callback_data="admin_deduct_points")],
-        [InlineKeyboardButton("📸 Set QR", callback_data="admin_set_qr")],
+        [InlineKeyboardButton("📸 Set QR", callback_data="admin_set_qr"),
+         InlineKeyboardButton("🗑 Clear Users", callback_data="admin_clear_users")],
         [InlineKeyboardButton("🔄 Refund Requests", callback_data="admin_refunds")],
     ]
     await update.message.reply_text("🛠 Admin Panel", reply_markup=InlineKeyboardMarkup(kb))
@@ -356,6 +394,10 @@ async def admin_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "admin_set_qr":
         await q.message.edit_text("QR image bhejein.")
         context.user_data["admin_state"] = "set_qr"
+    elif data == "admin_clear_users":
+        cursor.execute("DELETE FROM users WHERE user_id != ?", (ADMIN_ID,))
+        conn.commit()
+        await q.message.edit_text("✅ Purane users delete ho gaye! Ab broadcast fast hoga.")
     elif data == "admin_broadcast":
         await q.message.edit_text("Broadcast message bhejein.")
         context.user_data["admin_state"] = "broadcast"
@@ -407,17 +449,22 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if state == "broadcast":
             users = cursor.execute("SELECT user_id FROM users WHERE is_banned=0").fetchall()
-            sem = asyncio.Semaphore(25)
-            async def send_one(uid):
-                async with sem:
+            sent = 0
+            failed = 0
+            status_msg = await update.message.reply_text("📢 Broadcast start ho gaya... (0 users)")
+            for index, u in enumerate(users, start=1):
+                try:
+                    await context.bot.send_message(u[0], text)
+                    sent += 1
+                except Exception:
+                    failed += 1
+                if index % 20 == 0:
+                    await asyncio.sleep(1)
                     try:
-                        await context.bot.send_message(uid, text)
-                        return True
+                        await status_msg.edit_text(f"📢 Broadcast chal raha hai...\n✅ Sent: {sent}\n❌ Failed: {failed}")
                     except:
-                        return False
-            results = await asyncio.gather(*(send_one(u[0]) for u in users))
-            sent = sum(results)
-            await update.message.reply_text(f"📢 Broadcast done: {sent}/{len(users)}")
+                        pass
+            await status_msg.edit_text(f"✅ Broadcast Complete!\n✅ Sent: {sent}\n❌ Failed: {failed}")
             context.user_data["admin_state"] = None
             return
         if state == "ban":
@@ -465,17 +512,21 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif text == "📦 Your Orders":
         orders = cursor.execute(
-            "SELECT id, card_id, total, status FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 10",
+            "SELECT id, card_id, total, status, code_delivered FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 10",
             (user.id,)
         ).fetchall()
         if not orders:
             await update.message.reply_text("❌ Aapne abhi tak koi order nahi kiya.")
             return
         txt = "📦 Your Last Orders:\n\n"
+        kb = []
         for o in orders:
             c = get_card(o[1])
             txt += f"#{o[0]} | {c[2]} | ₹{o[2]} | Status: {o[3]}\n"
-        await update.message.reply_text(txt)
+            if o[3] == "pending":
+                kb.append([InlineKeyboardButton(f"❌ Cancel Order #{o[0]}", callback_data=f"cancel_{o[0]}")])
+        markup = InlineKeyboardMarkup(kb) if kb else None
+        await update.message.reply_text(txt, reply_markup=markup)
 
     elif text == "🔄 Refund":
         orders = cursor.execute(
@@ -508,6 +559,7 @@ def main():
     app.add_handler(CallbackQueryHandler(approve_callback, pattern="^approve_"))
     app.add_handler(CallbackQueryHandler(reject_callback, pattern="^reject_"))
     app.add_handler(CallbackQueryHandler(refund_callback, pattern="^refund_"))
+    app.add_handler(CallbackQueryHandler(cancel_order_callback, pattern="^cancel_"))
     app.add_handler(CallbackQueryHandler(admin_callbacks, pattern="^admin_"))
     app.add_handler(CallbackQueryHandler(addstock_callback, pattern="^addstock_"))
 
