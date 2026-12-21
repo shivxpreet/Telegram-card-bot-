@@ -12,7 +12,7 @@ from telegram.ext import (
 )
 
 # ================= CONFIG =================
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "8206764921:AAG-myngLdMJ7rOqL-yGg_3MHzK5ZMuO36k")
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "8206764921:AAHJJFMlLtmTWnRImAubQdgfcchH8UCe0WI")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", "7996260382"))
 UPI_ID = os.environ.get("UPI_ID", "Shivxpreeti@ptyes")
 SUPPORT_USERNAME = "qckowner"
