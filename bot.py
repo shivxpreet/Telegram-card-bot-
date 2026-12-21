@@ -57,29 +57,30 @@ cursor.execute("""CREATE TABLE IF NOT EXISTS refunds (
 conn.commit()
 
 # Cards Setup: HVC & LVC
-cursor.execute("DELETE FROM cards")
-cards_data = [
-    # HVC (High Validity Code)
-    ("HVC", "Amazon ₹1,800", 1800, 1300),
-    ("HVC", "Myntra ₹3,800", 3800, 3200),
-    ("HVC", "Google Play ₹500", 500, 330),
-    # LVC (Low Validity Code) - Screenshot wale
-    ("LVC", "Amazon ₹5,000", 5000, 3000),
-    ("LVC", "Amazon ₹6,500", 6500, 3900),
-    ("LVC", "Flipkart ₹5,000", 5000, 2750),
-    ("LVC", "Blinkit ₹2,000", 2000, 740),
-    ("LVC", "Blinkit ₹800", 800, 296),
-    ("LVC", "Myntra ₹5,000", 5000, 2750),
-    ("LVC", "Flipkart ₹1,500", 1500, 499),
-    ("LVC", "Amazon ₹1,500", 1500, 459),
-    ("LVC", "Myntra ₹1,500", 1500, 660),
-    ("LVC", "Flipkart ₹2,000", 2000, 1200),
-    ("LVC", "Blinkit ₹1,000", 1000, 650),
-    ("LVC", "Shein ₹1,000 (800 off)", 1000, 200),
-    ("LVC", "Google Play ₹500", 500, 300),
-]
-cursor.executemany("INSERT INTO cards (category, name, value, price) VALUES (?, ?, ?, ?)", cards_data)
-conn.commit()
+cursor.execute("SELECT COUNT(*) FROM cards")
+if cursor.fetchone()[0] == 0:
+    cards_data = [
+        # HVC (High Validity Code)
+        ("HVC", "Amazon ₹1,800", 1800, 1300),
+        ("HVC", "Myntra ₹3,800", 3800, 3200),
+        ("HVC", "Google Play ₹500", 500, 330),
+        # LVC (Low Validity Code)
+        ("LVC", "Amazon ₹5,000", 5000, 3000),
+        ("LVC", "Amazon ₹6,500", 6500, 3900),
+        ("LVC", "Flipkart ₹5,000", 5000, 2750),
+        ("LVC", "Blinkit ₹2,000", 2000, 740),
+        ("LVC", "Blinkit ₹800", 800, 296),
+        ("LVC", "Myntra ₹5,000", 5000, 2750),
+        ("LVC", "Flipkart ₹1,500", 1500, 499),
+        ("LVC", "Amazon ₹1,500", 1500, 459),
+        ("LVC", "Myntra ₹1,500", 1500, 660),
+        ("LVC", "Flipkart ₹2,000", 2000, 1200),
+        ("LVC", "Blinkit ₹1,000", 1000, 650),
+        ("LVC", "Shein ₹1,000 (800 off)", 1000, 200),
+        ("LVC", "Google Play ₹500", 500, 300),
+    ]
+    cursor.executemany("INSERT INTO cards (category, name, value, price) VALUES (?, ?, ?, ?)", cards_data)
+    conn.commit()
 
 # ================= HELPERS =================
 def get_card(card_id):
@@ -153,58 +154,16 @@ async def joined_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def agree_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
-    await q.message.delete()
+    try:
+        await q.message.delete()
+    except:
+        pass
     await context.bot.send_message(
         q.message.chat_id,
         "🛒 Niche diye gaye keyboard se 'Buy Now' dabayein ya support ke liye 'Support' dabayein.",
         reply_markup=main_keyboard()
     )
-
-# ================= USER KEYBOARD HANDLERS =================
-async def handle_keyboard_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text
-    user = update.effective_user
-    add_user(user.id, user.username)
-
-    if is_banned(user.id):
-        return
-
-    if text == "🛒 Buy Now":
-        kb = [
-            [InlineKeyboardButton("🔥 HVC (High Validity Code)", callback_data="cat_HVC")],
-            [InlineKeyboardButton("💎 LVC (Low Validity Code)", callback_data="cat_LVC")]
-        ]
-        await update.message.reply_text("Select Giftcard Category:", reply_markup=InlineKeyboardMarkup(kb))
-
-    elif text == "📦 Your Orders":
-        orders = cursor.execute(
-            "SELECT id, card_id, total, status, code_delivered FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 10",
-            (user.id,)
-        ).fetchall()
-        if not orders:
-            await update.message.reply_text("❌ Aapne abhi tak koi order nahi kiya.")
-            return
-        txt = "📦 Your Last Orders:\n\n"
-        for o in orders:
-            c = get_card(o[1])
-            txt += f"#{o[0]} | {c[2]} | ₹{o[2]} | Status: {o[3]}\n"
-        await update.message.reply_text(txt)
-
-    elif text == "🔄 Refund":
-        orders = cursor.execute(
-            "SELECT id, card_id, total FROM orders WHERE user_id=? AND status='approved' AND code_delivered=0 LIMIT 5",
-            (user.id,)
-        ).fetchall()
-        if not orders:
-            await update.message.reply_text("❌ Refund ke liye koi eligible order nahi mila.")
-            return
-        kb = [[InlineKeyboardButton(f"Order #{o[0]} - {get_card(o[1])[2]}", callback_data=f"refund_{o[0]}")] for o in orders]
-        await update.message.reply_text("🔄 Select order for refund request:", reply_markup=InlineKeyboardMarkup(kb))
-
-    elif text == "🆘 Support":
-        await update.message.reply_text(f"🆘 Support ke liye yahan message karein: @{SUPPORT_USERNAME}")
-
-# ================= CATEGORY & CARD SELECTION =================
+    # ================= CATEGORY & CARD SELECTION =================
 async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
@@ -232,7 +191,6 @@ async def card_select(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
     card_id = int(q.data.split("_")[1])
 
-    # Stock Check
     if get_stock_count(card_id) == 0:
         await q.answer("❌ Stock Not Available!", show_alert=True)
         return
@@ -266,7 +224,6 @@ async def pay_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_screenshot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
 
-    # Admin QR Upload Fix
     if user.id == ADMIN_ID and context.user_data.get("admin_state") == "set_qr":
         file_id = update.message.photo[-1].file_id
         cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('qr_file_id', ?)", (file_id,))
@@ -306,8 +263,10 @@ async def approve_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
     order_id = int(q.data.split("_")[1])
     order = cursor.execute("SELECT user_id, card_id, total, status FROM orders WHERE id=?", (order_id,)).fetchone()
-    if not order: return await q.edit_message_caption("Not found")
-    if order[3] == "approved": return await q.answer("Already approved", show_alert=True)
+    if not order:
+        return await q.edit_message_caption("Not found")
+    if order[3] == "approved":
+        return await q.answer("Already approved", show_alert=True)
 
     cursor.execute("UPDATE orders SET status='approved' WHERE id=?", (order_id,))
     conn.commit()
@@ -339,7 +298,8 @@ async def reject_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cursor.execute("UPDATE orders SET status='rejected' WHERE id=?", (order_id,))
     conn.commit()
     order = cursor.execute("SELECT user_id FROM orders WHERE id=?", (order_id,)).fetchone()
-    if order: await context.bot.send_message(order[0], "❌ Order rejected.")
+    if order:
+        await context.bot.send_message(order[0], "❌ Order rejected.")
     await q.edit_message_caption(f"❌ Order #{order_id} rejected.")
 
 # ================= REFUND FLOW =================
@@ -352,10 +312,10 @@ async def refund_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     conn.commit()
     await q.edit_message_text(f"✅ Refund request Order #{order_id} ke liye bhej di gayi hai. Admin check karega.")
     await context.bot.send_message(ADMIN_ID, f"🔄 New Refund Request:\nUser: {user_id}\nOrder: #{order_id}")
-
-# ================= ADMIN PANEL =================
+    # ================= ADMIN PANEL =================
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID: return
+    if update.effective_user.id != ADMIN_ID:
+        return
     kb = [
         [InlineKeyboardButton("🚫 Ban", callback_data="admin_ban"),
          InlineKeyboardButton("✅ Unban", callback_data="admin_unban")],
@@ -430,10 +390,139 @@ async def addstock_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["admin_state"] = "add_stock_codes"
     await q.message.edit_text(f"✅ {card[2]} selected. Codes bhejein (one per line).")
 
-async def admin_state_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID: return
-    state = context.user_data.get("admin_state")
-    if not state or state == "set_qr": return
+# ================= UNIFIED TEXT HANDLER =================
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    text = update.message.text
 
-    if state == "add_stock_codes":
-        codes = [l.strip() for l in update.message.text.split("\n") if l.
+    if user.id == ADMIN_ID and context.user_data.get("admin_state"):
+        state = context.user_data["admin_state"]
+        if state == "set_qr":
+            return
+        if state == "add_stock_codes":
+            codes = [l.strip() for l in text.split("\n") if l.strip()]
+            cid = context.user_data["stock_card_id"]
+            cursor.executemany("INSERT INTO stock (card_id, code) VALUES (?, ?)", [(cid, c) for c in codes])
+            conn.commit()
+            await update.message.reply_text(f"✅ {len(codes)} codes added.")
+            context.user_data["admin_state"] = None
+            return
+        if state == "broadcast":
+            users = cursor.execute("SELECT user_id FROM users WHERE is_banned=0").fetchall()
+            sem = asyncio.Semaphore(25)
+            async def send_one(uid):
+                async with sem:
+                    try:
+                        await context.bot.send_message(uid, text)
+                        return True
+                    except:
+                        return False
+            results = await asyncio.gather(*(send_one(u[0]) for u in users))
+            sent = sum(results)
+            await update.message.reply_text(f"📢 Broadcast done: {sent}/{len(users)}")
+            context.user_data["admin_state"] = None
+            return
+        if state == "ban":
+            try:
+                uid = int(text.strip())
+                cursor.execute("UPDATE users SET is_banned=1 WHERE user_id=?", (uid,))
+                conn.commit()
+                await update.message.reply_text(f"🚫 Banned {uid}")
+            except:
+                await update.message.reply_text("Invalid ID")
+            context.user_data["admin_state"] = None
+            return
+        if state == "unban":
+            try:
+                uid = int(text.strip())
+                cursor.execute("UPDATE users SET is_banned=0 WHERE user_id=?", (uid,))
+                conn.commit()
+                await update.message.reply_text(f"✅ Unbanned {uid}")
+            except:
+                await update.message.reply_text("Invalid ID")
+            context.user_data["admin_state"] = None
+            return
+        if state in ("add_points", "deduct_points"):
+            try:
+                uid, pts = map(int, text.split())
+                op = "+" if state == "add_points" else "-"
+                cursor.execute(f"UPDATE users SET points=points{op}? WHERE user_id=?", (pts, uid))
+                conn.commit()
+                await update.message.reply_text("✅ Points updated.")
+            except:
+                await update.message.reply_text("Format: USER_ID POINTS")
+            context.user_data["admin_state"] = None
+            return
+
+    add_user(user.id, user.username)
+    if is_banned(user.id):
+        return
+
+    if text == "🛒 Buy Now":
+        kb = [
+            [InlineKeyboardButton("🔥 HVC (High Validity Code)", callback_data="cat_HVC")],
+            [InlineKeyboardButton("💎 LVC (Low Validity Code)", callback_data="cat_LVC")]
+        ]
+        await update.message.reply_text("Select Giftcard Category:", reply_markup=InlineKeyboardMarkup(kb))
+
+    elif text == "📦 Your Orders":
+        orders = cursor.execute(
+            "SELECT id, card_id, total, status FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 10",
+            (user.id,)
+        ).fetchall()
+        if not orders:
+            await update.message.reply_text("❌ Aapne abhi tak koi order nahi kiya.")
+            return
+        txt = "📦 Your Last Orders:\n\n"
+        for o in orders:
+            c = get_card(o[1])
+            txt += f"#{o[0]} | {c[2]} | ₹{o[2]} | Status: {o[3]}\n"
+        await update.message.reply_text(txt)
+
+    elif text == "🔄 Refund":
+        orders = cursor.execute(
+            "SELECT id, card_id, total FROM orders WHERE user_id=? AND status='approved' AND code_delivered=0 LIMIT 5",
+            (user.id,)
+        ).fetchall()
+        if not orders:
+            await update.message.reply_text("❌ Refund ke liye koi eligible order nahi mila.")
+            return
+        kb = [[InlineKeyboardButton(f"Order #{o[0]} - {get_card(o[1])[2]}", callback_data=f"refund_{o[0]}")] for o in orders]
+        await update.message.reply_text("🔄 Select order for refund request:", reply_markup=InlineKeyboardMarkup(kb))
+
+    elif text == "🆘 Support":
+        await update.message.reply_text(f"🆘 Support ke liye yahan message karein: @{SUPPORT_USERNAME}")
+
+# ================= MAIN =================
+def main():
+    logging.basicConfig(level=logging.WARNING)
+    app = ApplicationBuilder().token(BOT_TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("admin", admin_panel))
+
+    app.add_handler(CallbackQueryHandler(joined_callback, pattern="^joined$"))
+    app.add_handler(CallbackQueryHandler(agree_callback, pattern="^agree$"))
+    app.add_handler(CallbackQueryHandler(category_callback, pattern="^cat_"))
+    app.add_handler(CallbackQueryHandler(back_cat_callback, pattern="^back_cat$"))
+    app.add_handler(CallbackQueryHandler(card_select, pattern="^card_"))
+    app.add_handler(CallbackQueryHandler(pay_callback, pattern="^pay_"))
+    app.add_handler(CallbackQueryHandler(approve_callback, pattern="^approve_"))
+    app.add_handler(CallbackQueryHandler(reject_callback, pattern="^reject_"))
+    app.add_handler(CallbackQueryHandler(refund_callback, pattern="^refund_"))
+    app.add_handler(CallbackQueryHandler(admin_callbacks, pattern="^admin_"))
+    app.add_handler(CallbackQueryHandler(addstock_callback, pattern="^addstock_"))
+
+    app.add_handler(MessageHandler(filters.PHOTO, handle_screenshot))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+
+    print("🤖 Bot Started...")
+    port = int(os.environ.get("PORT", 8080))
+    webhook_url = os.environ.get("WEBHOOK_URL", "")
+    if webhook_url:
+        app.run_webhook(listen="0.0.0.0", port=port, url_path="webhook", webhook_url=f"{webhook_url}/webhook")
+    else:
+        app.run_polling(poll_interval=0.2, timeout=15, drop_pending_updates=True)
+
+if __name__ == "__main__":
+    main()
