@@ -23,6 +23,12 @@ CHANNEL_LINKS = [
     ("📢 Channel 3", "https://t.me/goatedloots"),
 ]
 
+AUTO_CODES = ["Hdisaoaos", "Hdisososos", "Hdisososos"]
+AUTO_CARD_NAMES = [
+    "Blinkit ₹800", "Flipkart ₹1,500", "Amazon ₹1,500",
+    "Myntra ₹1,500", "Blinkit ₹1,000"
+]
+
 # ================= DATABASE (FAST) =================
 conn = sqlite3.connect("bot_data.db", check_same_thread=False)
 cursor = conn.cursor()
@@ -56,7 +62,7 @@ cursor.execute("""CREATE TABLE IF NOT EXISTS refunds (
 )""")
 conn.commit()
 
-# Default Cards Setup (HVC & LVC)
+# ================= CARDS SETUP (HVC & LVC) =================
 cursor.execute("SELECT COUNT(*) FROM cards")
 if cursor.fetchone()[0] == 0:
     cards_data = [
@@ -78,27 +84,34 @@ if cursor.fetchone()[0] == 0:
         ("LVC", "Blinkit ₹1,000", 1000, 650),
         ("LVC", "Shein ₹1,000 (800 off)", 1000, 200),
         ("LVC", "Google Play ₹500", 500, 300),
+        # MakeMyTrip Cards
+        ("LVC", "MakeMyTrip ₹3,900", 3900, 1300),
+        ("LVC", "MakeMyTrip ₹5,500", 5500, 1950),
+        ("LVC", "MakeMyTrip ₹4,500", 4500, 1550),
     ]
     cursor.executemany("INSERT INTO cards (category, name, value, price) VALUES (?, ?, ?, ?)", cards_data)
     conn.commit()
 
-# ================= PERMANENT AUTO-STOCK (SCREENSHOT FIX) =================
-# Har deploy par jin cards mein stock nahi hai, unme ye codes auto insert honge
-auto_codes = ["Hdisaoaos", "Hdisososos", "Hdisososos"]
-auto_card_names = [
-    "Blinkit ₹800", "Flipkart ₹1,500", "Amazon ₹1,500",
-    "Myntra ₹1,500", "Blinkit ₹1,000"
+# Ensure MakeMyTrip cards exist even on old DB
+new_cards = [
+    ("LVC", "MakeMyTrip ₹3,900", 3900, 1300),
+    ("LVC", "MakeMyTrip ₹5,500", 5500, 1950),
+    ("LVC", "MakeMyTrip ₹4,500", 4500, 1550),
 ]
+for cat, name, val, price in new_cards:
+    exists = cursor.execute("SELECT id FROM cards WHERE name=?", (name,)).fetchone()
+    if not exists:
+        cursor.execute("INSERT INTO cards (category, name, value, price) VALUES (?, ?, ?, ?)", (cat, name, val, price))
+conn.commit()
 
-for cname in auto_card_names:
+# ================= AUTO-STOCK =================
+for cname in AUTO_CARD_NAMES:
     row = cursor.execute("SELECT id FROM cards WHERE name LIKE ?", (f"%{cname}%",)).fetchone()
     if row:
         cid = row[0]
-        # Check stock
         cnt = cursor.execute("SELECT COUNT(*) FROM stock WHERE card_id=? AND used=0", (cid,)).fetchone()[0]
-        if cnt < len(auto_codes):
-            for code in auto_codes:
-                # Duplicate na ho isliye check
+        if cnt < len(AUTO_CODES):
+            for code in AUTO_CODES:
                 exists = cursor.execute("SELECT id FROM stock WHERE card_id=? AND code=?", (cid, code)).fetchone()
                 if not exists:
                     cursor.execute("INSERT INTO stock (card_id, code) VALUES (?, ?)", (cid, code))
@@ -163,7 +176,9 @@ async def joined_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📜 Terms & Conditions\n\n"
         "1. All payments are final.\n"
         "2. Screenshot must be clear and match the UPI ID.\n"
-        "3.  2 purchases.\n"
+        "3. Minimum 2 purchases are required to receive codes.\n"
+        "   - After 1st approval, you will be notified.\n"
+        "   - After 2nd approval, all your codes will be sent together.\n"
         "4. Codes are delivered only after admin approval.\n"
         "5. For support, use the Support button.\n\n"
         "By clicking 'I Agree' you accept these terms."
@@ -183,7 +198,8 @@ async def agree_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🛒 Niche diye gaye keyboard se 'Buy Now' dabayein ya support ke liye 'Support' dabayein.",
         reply_markup=main_keyboard()
     )
-    # ================= CATEGORY & CARD SELECTION =================
+
+# ================= CATEGORY & CARD SELECTION =================
 async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
@@ -355,7 +371,7 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("🚫 Ban", callback_data="admin_ban"),
          InlineKeyboardButton("✅ Unban", callback_data="admin_unban")],
         [InlineKeyboardButton("📢 Broadcast", callback_data="admin_broadcast"),
-         InlineKeyboardButton("🎲 Random", callback_data="admin_rand_broadcast")],
+         InlineKeyboardButton("📩 Send to User", callback_data="admin_send_user")],
         [InlineKeyboardButton("➕ Add Stock", callback_data="admin_add_stock"),
          InlineKeyboardButton("➖ Remove Stock", callback_data="admin_remove_stock")],
         [InlineKeyboardButton("📊 Stock Status", callback_data="admin_stock_status"),
@@ -401,6 +417,9 @@ async def admin_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data == "admin_broadcast":
         await q.message.edit_text("Broadcast message bhejein.")
         context.user_data["admin_state"] = "broadcast"
+    elif data == "admin_send_user":
+        await q.message.edit_text("Format bhejein: `@username message`\nExample: `@qckowner Hello bhai`")
+        context.user_data["admin_state"] = "send_specific_user"
     elif data == "admin_ban":
         await q.message.edit_text("User ID bhejein:")
         context.user_data["admin_state"] = "ban"
@@ -465,6 +484,24 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     except:
                         pass
             await status_msg.edit_text(f"✅ Broadcast Complete!\n✅ Sent: {sent}\n❌ Failed: {failed}")
+            context.user_data["admin_state"] = None
+            return
+        if state == "send_specific_user":
+            try:
+                parts = text.strip().split(" ", 1)
+                target = parts[0].replace("@", "").strip()
+                msg_text = parts[1] if len(parts) > 1 else ""
+                if not msg_text:
+                    await update.message.reply_text("❌ Message khali hai. Format: `@username message`")
+                    return
+                row = cursor.execute("SELECT user_id FROM users WHERE LOWER(username)=LOWER(?)", (target,)).fetchone()
+                if not row:
+                    await update.message.reply_text(f"❌ User @{target} database mein nahi mila.")
+                else:
+                    await context.bot.send_message(row[0], msg_text)
+                    await update.message.reply_text(f"✅ Message @{target} ko bhej diya gaya.")
+            except Exception as e:
+                await update.message.reply_text(f"❌ Error: {e}")
             context.user_data["admin_state"] = None
             return
         if state == "ban":
