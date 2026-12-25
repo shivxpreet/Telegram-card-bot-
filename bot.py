@@ -78,7 +78,7 @@ if cursor.fetchone()[0] == 0:
         ("LVC", "Blinkit ₹800", 800, 296),
         ("LVC", "Myntra ₹5,000", 5000, 2750),
         ("LVC", "Flipkart ₹1,500", 1500, 499),
-        ("LVC", "Amazon ₹1,500", 1500, 459),
+        ("LVC", "Amazon ₹1,800", 1500, 299),
         ("LVC", "Myntra ₹1,500", 1500, 660),
         ("LVC", "Flipkart ₹2,000", 2000, 1200),
         ("LVC", "Blinkit ₹1,000", 1000, 650),
